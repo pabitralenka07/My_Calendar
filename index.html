@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Calendar</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">📅</span>
+          <h1>My Calendar</h1>
+        </div>
+        <div class="nav-controls">
+          <button id="todayBtn" class="btn btn-secondary" type="button">Today</button>
+          <div class="nav-arrows">
+            <button id="prevMonthBtn" class="btn btn-icon" type="button" aria-label="Previous month" title="Previous month">
+              &#8249;
+            </button>
+            <button id="nextMonthBtn" class="btn btn-icon" type="button" aria-label="Next month" title="Next month">
+              &#8250;
+            </button>
+          </div>
+          <h2 id="currentMonthLabel" class="month-label">December 2026</h2>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="search-box">
+          <span class="search-icon" aria-hidden="true">🔍</span>
+          <input id="searchInput" type="search" placeholder="Search events..." aria-label="Search events by title or notes" />
+          <button id="clearSearchBtn" class="search-clear hidden" type="button" aria-label="Clear search">&times;</button>
+        </div>
+        <button id="exportIcsBtn" class="btn btn-secondary btn-sm" type="button" title="Download all events as .ics for Google Calendar or Outlook">
+          ⬇ Export .ics
+        </button>
+        <button id="notifyPermBtn" class="btn btn-secondary btn-sm" type="button" title="Enable browser notifications for reminders">
+          🔔 <span id="notifyPermText">Enable Alerts</span>
+        </button>
+        <button id="themeToggleBtn" class="btn btn-icon" type="button" aria-label="Toggle light/dark theme" title="Toggle theme">
+          <span id="themeIcon">🌙</span>
+        </button>
+        <button id="newEventBtn" class="btn btn-primary" type="button">
+          <span>+</span> New Event
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <div class="workspace">
+      <!-- Sidebar -->
+      <aside class="sidebar">
+        <section class="sidebar-section">
+          <div class="sidebar-header">
+            <h3>Upcoming</h3>
+            <span id="eventCountBadge" class="badge">0</span>
+          </div>
+          <div id="upcomingList" class="upcoming-list">
+            <!-- Populated by JS -->
+          </div>
+        </section>
+
+        <section class="sidebar-section">
+          <h3>Categories</h3>
+          <div class="category-filters" id="categoryFilters">
+            <button class="filter-chip active" data-category="all" type="button">All</button>
+            <button class="filter-chip" data-category="work" type="button">
+              <span class="dot dot-work"></span> Work
+            </button>
+            <button class="filter-chip" data-category="personal" type="button">
+              <span class="dot dot-personal"></span> Personal
+            </button>
+            <button class="filter-chip" data-category="health" type="button">
+              <span class="dot dot-health"></span> Health
+            </button>
+            <button class="filter-chip" data-category="important" type="button">
+              <span class="dot dot-important"></span> Important
+            </button>
+          </div>
+        </section>
+
+        <section class="sidebar-section">
+          <h3>Holidays</h3>
+          <div class="holiday-controls">
+            <select id="holidayCountrySelect" class="holiday-select" aria-label="Select holiday region">
+              <option value="IN">India (IN)</option>
+              <option value="US">United States (US)</option>
+              <option value="GB">United Kingdom (GB)</option>
+              <option value="OFF">Hide Holidays</option>
+            </select>
+          </div>
+          <div id="upcomingHolidaysList" class="upcoming-holidays-list">
+            <!-- Populated by JS -->
+          </div>
+        </section>
+
+        <section class="sidebar-section tip-box">
+          <p><strong>Tip:</strong> Click any day to add an event, or drag &amp; drop events between dates to reschedule.</p>
+        </section>
+      </aside>
+
+      <!-- Calendar Grid -->
+      <main class="calendar-container">
+        <div class="weekdays-row" aria-hidden="true">
+          <div>Sun</div>
+          <div>Mon</div>
+          <div>Tue</div>
+          <div>Wed</div>
+          <div>Thu</div>
+          <div>Fri</div>
+          <div>Sat</div>
+        </div>
+        <div id="calendarGrid" class="calendar-grid" role="grid" aria-label="Monthly calendar">
+          <!-- Day cells populated by JS -->
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Create / Edit Event Modal -->
+  <div id="eventModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalTitle">New Event</h3>
+        <button id="closeModalBtn" class="btn btn-icon" type="button" aria-label="Close modal">&times;</button>
+      </div>
+
+      <form id="eventForm" class="modal-form">
+        <input type="hidden" id="eventId" />
+
+        <div class="form-group">
+          <label for="eventTitle">Event Title <span class="req">*</span></label>
+          <input id="eventTitle" type="text" placeholder="e.g., Team standup, Dentist appointment" required maxlength="80" />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="eventDate">Date <span class="req">*</span></label>
+            <input id="eventDate" type="date" required />
+          </div>
+          <div class="form-group">
+            <label for="eventTime">Time</label>
+            <input id="eventTime" type="time" value="09:00" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="eventCategory">Category</label>
+            <select id="eventCategory">
+              <option value="work">Work</option>
+              <option value="personal">Personal</option>
+              <option value="health">Health</option>
+              <option value="important">Important</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="eventReminder">Reminder</label>
+            <select id="eventReminder">
+              <option value="none">No reminder</option>
+              <option value="0">At time of event</option>
+              <option value="5">5 minutes before</option>
+              <option value="15">15 minutes before</option>
+              <option value="30">30 minutes before</option>
+              <option value="60">1 hour before</option>
+              <option value="1440">1 day before</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="eventRepeat">Repeat</label>
+            <select id="eventRepeat">
+              <option value="none">Does not repeat</option>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+            </select>
+          </div>
+          <div class="form-group" id="repeatEndGroup">
+            <label for="eventRepeatEnd">Repeat End Date</label>
+            <input id="eventRepeatEnd" type="date" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="eventNotes">Notes</label>
+          <textarea id="eventNotes" rows="3" placeholder="Optional details, location, or links..."></textarea>
+        </div>
+
+        <div id="moveDateGroup" class="form-group hidden">
+          <label for="moveToDateInput">Move to date</label>
+          <div class="move-date-row">
+            <input id="moveToDateInput" type="date" />
+            <button id="moveToDateBtn" class="btn btn-secondary" type="button">Move</button>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button id="deleteEventBtn" class="btn btn-danger hidden" type="button">Delete</button>
+          <div class="modal-actions-right">
+            <button id="cancelModalBtn" class="btn btn-secondary" type="button">Cancel</button>
+            <button id="saveEventBtn" class="btn btn-primary" type="submit">Save Event</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Day Overflow Events Modal -->
+  <div id="dayEventsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dayEventsTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="dayEventsTitle">Events</h3>
+        <button id="closeDayEventsBtn" class="btn btn-icon" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-form">
+        <div id="dayEventsList" class="day-modal-list"></div>
+        <div class="modal-actions">
+          <div class="modal-actions-right">
+            <button id="dayEventsAddBtn" class="btn btn-primary" type="button">+ New Event</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recurring Scope Choice Modal -->
+  <div id="recurringChoiceModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="recurringChoiceTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="recurringChoiceTitle">Edit Recurring Event</h3>
+        <button id="closeRecurringChoiceBtn" class="btn btn-icon" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-form">
+        <p id="recurringChoiceMsg" class="choice-msg">Apply this change to only this event or all events in the series?</p>
+        <div class="choice-actions">
+          <button id="choiceThisBtn" class="btn btn-secondary" type="button">This event</button>
+          <button id="choiceAllBtn" class="btn btn-primary" type="button">All events</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container for Reminders & Feedback -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
