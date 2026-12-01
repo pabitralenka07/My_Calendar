@@ -114,10 +114,37 @@
   }
 
   // ---------- Storage & Python API ----------
-  const isHttpOrigin = window.location.protocol === "http:" || window.location.protocol === "https:";
+  const isLocalHost =
+    window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+  const API_BASE =
+    isLocalHost && window.location.port !== "8000"
+      ? `${window.location.protocol}//${window.location.hostname}:8000`
+      : "";
+  let useBackend = false;
+
+  async function detectBackend() {
+    if (!isLocalHost && window.location.protocol !== "http:" && window.location.protocol !== "https:") {
+      useBackend = false;
+      return;
+    }
+    // Skip backend probe on static hosts like github.io
+    if (!isLocalHost) {
+      useBackend = false;
+      return;
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1500);
+      const res = await fetch(`${API_BASE}/api/health`, { signal: controller.signal });
+      clearTimeout(timer);
+      useBackend = res.ok;
+    } catch {
+      useBackend = false;
+    }
+  }
 
   async function apiRequest(path, options = {}) {
-    const res = await fetch(path, {
+    const res = await fetch(`${API_BASE}${path}`, {
       headers: { "Content-Type": "application/json" },
       ...options,
     });
@@ -129,15 +156,13 @@
   }
 
   async function loadEvents() {
-    if (isHttpOrigin) {
+    if (useBackend) {
       try {
         state.events = await apiRequest("/api/events");
         return;
       } catch (err) {
         console.error("Failed to load events from Python API:", err);
-        showToast("Server Error", "Could not load events from Python backend.");
-        state.events = [];
-        return;
+        useBackend = false;
       }
     }
 
@@ -160,6 +185,9 @@
             time: "09:30",
             category: "work",
             reminder: "15",
+            repeatRule: "none",
+            repeatEnd: "",
+            excludedDates: [],
             notes: "Review daily priorities and tasks.",
             reminderFired: false,
           },
@@ -170,6 +198,9 @@
             time: "18:00",
             category: "health",
             reminder: "30",
+            repeatRule: "none",
+            repeatEnd: "",
+            excludedDates: [],
             notes: "5km neighborhood loop.",
             reminderFired: false,
           },
@@ -184,7 +215,7 @@
   }
 
   function saveEventsLocal() {
-    if (isHttpOrigin) return;
+    if (useBackend) return;
     try {
       localStorage.setItem(STORAGE_KEYS.EVENTS, JSON.stringify(state.events));
     } catch (err) {
@@ -213,9 +244,108 @@
   }
 
   // ---------- Holidays ----------
+  function computeHolidaysLocal(year, country) {
+    const code = (country || "IN").toUpperCase();
+    if (code === "OFF") return [];
+
+    const nthWeekday = (m, wd, n) => {
+      if (n === -1) {
+        const last = new Date(year, m, 0);
+        const offset = (last.getDay() - wd + 7) % 7;
+        return toISODate(new Date(year, m - 1, last.getDate() - offset));
+      }
+      const first = new Date(year, m - 1, 1);
+      const offset = (wd - first.getDay() + 7) % 7;
+      return toISODate(new Date(year, m - 1, 1 + offset + (n - 1) * 7));
+    };
+
+    // Gregorian Easter Sunday
+    const a = year % 19;
+    const b = Math.floor(year / 100);
+    const c = year % 100;
+    const d = Math.floor(b / 4);
+    const e = b % 4;
+    const f = Math.floor((b + 8) / 25);
+    const g = Math.floor((b - f + 1) / 3);
+    const h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4);
+    const k = c % 4;
+    const l = (32 + 2 * e + 2 * i - h - k) % 7;
+    const m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const eMonth = Math.floor((h + l - 7 * m + 114) / 31);
+    const eDay = ((h + l - 7 * m + 114) % 31) + 1;
+    const goodFriday = toISODate(new Date(year, eMonth - 1, eDay - 2));
+    const easterMonday = toISODate(new Date(year, eMonth - 1, eDay + 1));
+
+    const indiaVars = {
+      2025: [
+        ["2025-02-26", "Maha Shivaratri"], ["2025-03-14", "Holi"],
+        ["2025-03-31", "Eid-ul-Fitr"], ["2025-08-16", "Janmashtami"],
+        ["2025-10-02", "Dussehra"], ["2025-10-20", "Diwali"],
+        ["2025-11-05", "Guru Nanak Jayanti"],
+      ],
+      2026: [
+        ["2026-02-15", "Maha Shivaratri"], ["2026-03-04", "Holi"],
+        ["2026-03-21", "Eid-ul-Fitr"], ["2026-05-27", "Eid al-Adha"],
+        ["2026-09-04", "Janmashtami"], ["2026-10-20", "Dussehra"],
+        ["2026-11-08", "Diwali"], ["2026-11-24", "Guru Nanak Jayanti"],
+      ],
+      2027: [
+        ["2027-03-06", "Maha Shivaratri"], ["2027-03-22", "Holi"],
+        ["2027-03-10", "Eid-ul-Fitr"], ["2027-08-25", "Janmashtami"],
+        ["2027-10-09", "Dussehra"], ["2027-10-29", "Diwali"],
+        ["2027-11-14", "Guru Nanak Jayanti"],
+      ],
+    };
+
+    let items = [];
+    if (code === "IN") {
+      items = [
+        [`${year}-01-01`, "New Year's Day"],
+        [`${year}-01-14`, "Makar Sankranti / Pongal"],
+        [`${year}-01-26`, "Republic Day"],
+        [goodFriday, "Good Friday"],
+        [`${year}-04-14`, "Ambedkar Jayanti"],
+        [`${year}-05-01`, "Labour Day"],
+        [`${year}-08-15`, "Independence Day"],
+        [`${year}-10-02`, "Gandhi Jayanti"],
+        [`${year}-11-14`, "Children's Day"],
+        [`${year}-12-25`, "Christmas Day"],
+        ...(indiaVars[year] || []),
+      ];
+    } else if (code === "US") {
+      items = [
+        [`${year}-01-01`, "New Year's Day"],
+        [nthWeekday(1, 1, 3), "Martin Luther King Jr. Day"],
+        [nthWeekday(2, 1, 3), "Presidents' Day"],
+        [nthWeekday(5, 1, -1), "Memorial Day"],
+        [`${year}-06-19`, "Juneteenth"],
+        [`${year}-07-04`, "Independence Day"],
+        [nthWeekday(9, 1, 1), "Labor Day"],
+        [`${year}-11-11`, "Veterans Day"],
+        [nthWeekday(11, 4, 4), "Thanksgiving Day"],
+        [`${year}-12-25`, "Christmas Day"],
+      ];
+    } else if (code === "GB") {
+      items = [
+        [`${year}-01-01`, "New Year's Day"],
+        [goodFriday, "Good Friday"],
+        [easterMonday, "Easter Monday"],
+        [nthWeekday(5, 1, 1), "Early May Bank Holiday"],
+        [nthWeekday(5, 1, -1), "Spring Bank Holiday"],
+        [nthWeekday(8, 1, -1), "Summer Bank Holiday"],
+        [`${year}-12-25`, "Christmas Day"],
+        [`${year}-12-26`, "Boxing Day"],
+      ];
+    }
+
+    items.sort((x, y) => x[0].localeCompare(y[0]));
+    return items.map(([dt, name]) => ({ date: dt, name, country: code }));
+  }
+
   async function loadHolidaysForYear(year) {
     const country = state.holidayCountry;
-    if (country === "OFF" || !isHttpOrigin) {
+    if (country === "OFF") {
       state.holidays = [];
       return;
     }
@@ -226,13 +356,20 @@
       return;
     }
 
+    if (!useBackend) {
+      const data = computeHolidaysLocal(year, country);
+      state.holidayCache.set(cacheKey, data);
+      state.holidays = data;
+      return;
+    }
+
     try {
       const data = await apiRequest(`/api/holidays?year=${year}&country=${encodeURIComponent(country)}`);
       state.holidayCache.set(cacheKey, data);
       state.holidays = data;
     } catch (err) {
       console.error("Failed to load holidays:", err);
-      state.holidays = [];
+      state.holidays = computeHolidaysLocal(year, country);
     }
   }
 
@@ -641,7 +778,7 @@
   async function saveEventUpdate(id, payload) {
     const idx = state.events.findIndex((evt) => evt.id === id);
     if (idx === -1) return null;
-    if (isHttpOrigin) {
+    if (useBackend) {
       const saved = await apiRequest(`/api/events/${encodeURIComponent(id)}`, {
         method: "PUT",
         body: JSON.stringify(payload),
@@ -655,7 +792,7 @@
   }
 
   async function createNewEvent(payload) {
-    if (isHttpOrigin) {
+    if (useBackend) {
       const created = await apiRequest("/api/events", {
         method: "POST",
         body: JSON.stringify(payload),
@@ -860,7 +997,7 @@
         }
       }
 
-      if (isHttpOrigin) {
+      if (useBackend) {
         await apiRequest(`/api/events/${encodeURIComponent(id)}`, {
           method: "DELETE",
         });
@@ -973,7 +1110,7 @@
 
     if (updated) {
       saveEventsLocal();
-      if (isHttpOrigin) {
+      if (useBackend) {
         for (const evt of state.events) {
           if (evt.reminderFired) {
             apiRequest(`/api/events/${encodeURIComponent(evt.id)}`, {
@@ -1068,19 +1205,72 @@
     el.newEventBtn.addEventListener("click", () => openCreateModal());
     el.themeToggleBtn.addEventListener("click", toggleTheme);
     el.notifyPermBtn.addEventListener("click", requestNotificationPermission);
+  function escapeIcsText(str) {
+    return String(str || "")
+      .replace(/\\/g, "\\\\")
+      .replace(/;/g, "\\;")
+      .replace(/,/g, "\\,")
+      .replace(/\r?\n/g, "\\n");
+  }
+
+  function exportIcsLocal() {
+    const nowStamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+    const lines = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//My Calendar//Static Calendar App//EN",
+      "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH",
+    ];
+    for (const evt of state.events) {
+      const d = evt.date.replace(/-/g, "");
+      const t = (evt.time || "").trim();
+      lines.push("BEGIN:VEVENT");
+      lines.push(`UID:${evt.id}@my-calendar.local`);
+      lines.push(`DTSTAMP:${nowStamp}`);
+      if (t && t.includes(":")) {
+        const [hh, mm] = t.split(":");
+        const endH = String((Number(hh) + 1) % 24).padStart(2, "0");
+        lines.push(`DTSTART:${d}T${hh.padStart(2, "0")}${mm.padStart(2, "0")}00`);
+        lines.push(`DTEND:${d}T${endH}${mm.padStart(2, "0")}00`);
+      } else {
+        lines.push(`DTSTART;VALUE=DATE:${d}`);
+      }
+      lines.push(`SUMMARY:${escapeIcsText(evt.title)}`);
+      if (evt.notes) lines.push(`DESCRIPTION:${escapeIcsText(evt.notes)}`);
+      const rep = (evt.repeatRule || "none").toUpperCase();
+      if (rep === "DAILY" || rep === "WEEKLY" || rep === "MONTHLY") {
+        let rrule = `RRULE:FREQ=${rep}`;
+        if (evt.repeatEnd) rrule += `;UNTIL=${evt.repeatEnd.replace(/-/g, "")}T235959Z`;
+        lines.push(rrule);
+      }
+      lines.push("END:VEVENT");
+    }
+    lines.push("END:VCALENDAR");
+    const blob = new Blob([lines.join("\r\n") + "\r\n"], { type: "text/calendar;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "my-calendar.ics";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
     if (el.exportIcsBtn) {
       el.exportIcsBtn.addEventListener("click", () => {
-        if (isHttpOrigin) {
+        if (useBackend) {
           const link = document.createElement("a");
-          link.href = "/api/export.ics";
+          link.href = `${API_BASE}/api/export.ics`;
           link.download = "my-calendar.ics";
           document.body.appendChild(link);
           link.click();
           link.remove();
-          showToast("Exporting Calendar", "Downloading my-calendar.ics...");
         } else {
-          showToast("Export Unavailable", "Run the Python server to export .ics.");
+          exportIcsLocal();
         }
+        showToast("Exporting Calendar", "Downloading my-calendar.ics...");
       });
     }
 
@@ -1149,6 +1339,7 @@
 
   async function init() {
     initTheme();
+    await detectBackend();
     await loadEvents();
     await loadHolidaysForYear(state.viewDate.getFullYear());
     bindEvents();
